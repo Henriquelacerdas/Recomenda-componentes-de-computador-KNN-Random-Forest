@@ -1,0 +1,12 @@
+{
+  "name": "poc-ml-recommendations",
+  "version": "1.0.0",
+  "description": "PoC de API REST de recomendação de produtos (Clean Architecture)",
+  "main": "src/infra/http/server.js",
+  "scripts": {
+    "dev": "node --watch src/infra/http/server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}

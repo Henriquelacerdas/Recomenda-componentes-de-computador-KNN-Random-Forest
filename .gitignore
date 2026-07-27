@@ -1,0 +1,12 @@
+# Node
+back/node_modules/
+
+# Python
+ml/.venv/
+ml/__pycache__/
+ml/src/__pycache__/
+ml/models/
+*.pyc
+
+# Sistema
+.DS_Store
