@@ -33,11 +33,11 @@ def main():
 
     # =========================================================================
     # DEMONSTRAÇÃO COMPARATIVA
-    # Monta 10 carrinhos variados e, para cada um, compara as recomendações
+    # Monta 100 carrinhos variados e, para cada um, compara as recomendações
     # geradas com 5 métricas de distância diferentes (KNN) + Random Forest.
     # Ao final, compara a qualidade média de cada métrica entre todos os carrinhos.
     # =========================================================================
-    run_multi_cart_demo(df, rf, n_carts=10, top_n=3)
+    run_multi_cart_demo(df, rf, n_carts=100, top_n=3)
 
     print("\n=== Treino e demonstração concluídos ===")
 

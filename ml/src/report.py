@@ -129,7 +129,7 @@ def print_final_comparison(aggregate: dict) -> None:
           f" (maior confiança média do classificador nas recomendações)")
 
 
-def run_multi_cart_demo(df: pd.DataFrame, rf: RandomForestModel, n_carts: int = 10, top_n: int = 3) -> None:
+def run_multi_cart_demo(df: pd.DataFrame, rf: RandomForestModel, n_carts: int = 100, top_n: int = 3) -> None:
     """Ponto de entrada chamado por train.py após o treino do modelo."""
     print("\n\n" + "=" * 118)
     print(f"DEMONSTRAÇÃO COMPARATIVA — {n_carts} carrinhos variados × {len(DISTANCE_METRICS)} métricas de distância")

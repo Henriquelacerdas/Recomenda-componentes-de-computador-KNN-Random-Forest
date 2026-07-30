@@ -47,7 +47,7 @@ Isso executa, em sequência:
 1. Carrega o dataset e calcula as features de Z-Score por categoria.
 2. Treina o Random Forest e imprime accuracy + classification report.
 3. Salva o modelo em `models/random_forest.joblib`.
-4. Roda a **demonstração comparativa**: monta 10 carrinhos de usuário variados,
+4. Roda a **demonstração comparativa**: monta 100 carrinhos de usuário variados,
    gera recomendações para cada um usando 5 métricas de distância diferentes, e
    imprime uma tabela por carrinho seguida de um comparativo final entre as
    métricas (ver seção abaixo).
@@ -132,14 +132,18 @@ essa probabilidade, e os `top_n` são retornados.
 
 ## Demonstração comparativa (`src/report.py`)
 
-Ao rodar `python train.py`, além do treino, o script monta **10 carrinhos de
-usuário variados** (`src/cart_builder.py`) representando diferentes segmentos —
+Ao rodar `python train.py`, além do treino, o script monta **100 carrinhos de
+usuário variados** (`src/cart_builder.py`). Existem 10 arquétipos de segmento —
 Home Office, Gamer Iniciante/Intermediário/Avançado, Workstation, Streaming,
-Silencioso/Compacto, Entusiasta Overclock, Mineração/Compute e Premium Extremo.
-Cada carrinho é montado escolhendo, para as categorias do perfil, o produto real
-do dataset cujo `price_zscore` está mais próximo do alvo daquele segmento — assim
-os carrinhos são coerentes (todas as peças do mesmo patamar de preço) e
-reprodutíveis, sem depender de nomes de produtos específicos.
+Silencioso/Compacto, Entusiasta Overclock, Mineração/Compute e Premium Extremo —
+cada um expandido em 10 variações determinísticas (`Gamer Avançado #01`, `#02`,
+...), com o alvo de preço levemente perturbado e o conjunto de categorias
+parcialmente alterado a cada variação (uma seed fixa garante que a mesma
+execução sempre gere os mesmos 100 carrinhos). Para montar cada carrinho,
+escolhe-se, para as categorias do perfil, o produto real do dataset cujo
+`price_zscore` está mais próximo do alvo daquele segmento — assim os carrinhos
+são coerentes (todas as peças do mesmo patamar de preço) sem depender de nomes
+de produtos específicos.
 
 Para cada carrinho, é impressa uma tabela em que:
 
@@ -158,7 +162,7 @@ Para cada carrinho, é impressa uma tabela em que:
 - as **colunas seguintes** são as peças mais recomendadas (nome + preço) para
   aquela métrica, rankeadas pela probabilidade do Random Forest.
 
-Ao final dos 10 carrinhos, um **comparativo final** agrega as médias de
+Ao final dos 100 carrinhos, um **comparativo final** agrega as médias de
 `Confiança RF` e `Score Produto` de cada métrica ao longo de todos os carrinhos e
 produz um ranking indicando qual métrica de distância gerou, em média, as
 recomendações mais bem avaliadas para este dataset.
