@@ -17,14 +17,22 @@ ml/
     random_forest_model.py  # RandomForestClassifier com target sintético didático
     pipeline.py              # orquestra KNN → Random Forest → ranking (por categoria e "flat")
     cart_builder.py          # monta carrinhos de exemplo variados e reprodutíveis
-    report.py                # relatório em terminal: tabelas por carrinho + comparativo final
+    evaluation.py            # baselines (majoritária, regressão logística) e teto teórico de acurácia
+    report.py                # relatório em terminal: tabelas por carrinho + comparativo final + Wilcoxon
     api.py                   # FastAPI com endpoint POST /recommendations/ml
+  tests/                     # pytest: pré-processamento, distâncias, alvo/modelo, KNN e API
   train.py                   # treina o modelo, salva em models/ e roda a demonstração comparativa
   requirements.txt
-  models/                    # criado automaticamente pelo train.py
+  requirements-dev.txt       # pytest + httpx (para rodar os testes)
+  pytest.ini
+  models/                    # criado pelo train.py; ignorado pelo git (ml/models/ no .gitignore)
 ```
 
 O CSV de dados (`ComponentesPC_Scraper_DataSet.csv`) fica na raiz do projeto (`PoC-ML/`).
+
+**Origem dos dados:** dataset público baixado do Kaggle (7.673 linhas de produtos de PcComponentes e PcBox,
+coletadas em nov/2020). O CSV não declara a moeda; como as lojas são espanholas, os preços são tratados
+como **euros** (`CURRENCY_SYMBOL` em `preprocessing.py`).
 
 ## Instalação
 
@@ -66,11 +74,21 @@ uvicorn src.api:app --port 8000
 curl -X POST http://localhost:8000/recommendations/ml \
   -H "Content-Type: application/json" \
   -d '{"cartProductIds": ["12", "16"], "topN": 5}'
+
+# Escolhendo a métrica de distância (euclidean | manhattan | chebyshev | cosine | mahalanobis)
+curl -X POST http://localhost:8000/recommendations/ml \
+  -H "Content-Type: application/json" \
+  -d '{"cartProductIds": ["12", "16"], "topN": 5, "distanceMetric": "cosine"}'
 ```
 
-Resposta (recomendações agrupadas por categoria, usando distância de Mahalanobis):
+O modelo salvo é validado ao carregar: se `models/random_forest.joblib` foi treinado com colunas diferentes
+das esperadas (ex.: versão antiga em que `score`/`reviews` vazavam para o RF), a API falha com a mensagem
+"rode `python train.py` para retreinar" em vez de servir um modelo desatualizado.
+
+Resposta (recomendações agrupadas por categoria; `distanceMetric` padrão = Mahalanobis):
 ```json
 {
+  "distanceMetric": "mahalanobis",
   "userProfile": { "price_zscore": 0.42, "popularity_zscore": -0.11, "efficiency_index": 0.85 },
   "recommendationsByCategory": {
     "Placa de vídeo (GPU)": [
@@ -85,6 +103,7 @@ Resposta (recomendações agrupadas por categoria, usando distância de Mahalano
 Erros retornados:
 - `400` se `cartProductIds` estiver vazio
 - `400` se algum ID não existir no dataset
+- `400` se `topN < 1` ou se `distanceMetric` não for uma das 5 métricas
 
 ## Como funciona o pipeline
 
@@ -118,10 +137,28 @@ Z-Score e o perfil do usuário. Cinco métricas estão implementadas em
 
 ### 4. Scoring final (`random_forest_model.py` + `pipeline.py`)
 
-O Random Forest (treinado com um target sintético didático: `score >= 8.0 AND
-reviews >= mediana da categoria`) recebe as features dos candidatos e retorna a
-probabilidade de recomendação. Os candidatos de cada categoria são ordenados por
-essa probabilidade, e os `top_n` são retornados.
+O Random Forest recebe **apenas os 3 z-scores** dos candidatos (`RF_FEATURE_COLS`
+em `preprocessing.py`) e retorna a probabilidade de recomendação. Os candidatos
+de cada categoria são ordenados por essa probabilidade, e os `top_n` são
+retornados.
+
+O alvo de treino é sintético e didático — este PoC não tem dado real de
+cliques/compras, então o "rótulo" é simulado a partir de `score` e `reviews`:
+um produto tem `score >= 8.0` e `reviews` acima da mediana da categoria vira uma
+**probabilidade** de ser uma boa recomendação (não uma regra 100% determinística
+— há ruído embutido, como preferência real tem), e o rótulo final é sorteado a
+partir dela (`make_synthetic_target`, em `random_forest_model.py`).
+
+> **Vazamento de dado (data leakage) e por que `score`/`reviews` NÃO são
+> features do modelo.** Numa versão anterior deste projeto, `score` e `reviews`
+> brutos eram passados como features ao Random Forest *e* usados, sem ruído,
+> para montar o próprio alvo de treino. O modelo não aprendia nenhum padrão —
+> ele apenas reconstruía o `if` do alvo, o que gerava ~99,9% de acurácia (um
+> número bom demais para ser verdade). A correção teve duas partes: (1) tirar
+> `score`/`reviews` das features de entrada, deixando só os z-scores derivados;
+> (2) tornar o alvo probabilístico em vez de determinístico. Depois disso a
+> acurácia caiu para ~87% — pior no papel, mas **honesta**: agora ela reflete
+> a incerteza real embutida no problema, e não a memorização de uma fórmula.
 
 `pipeline.py` expõe duas variações:
 - `recommend(...)`: usada pela API — agrupa o resultado por categoria (sempre com
@@ -167,8 +204,51 @@ Ao final dos 100 carrinhos, um **comparativo final** agrega as médias de
 produz um ranking indicando qual métrica de distância gerou, em média, as
 recomendações mais bem avaliadas para este dataset.
 
+## Testes
+
+```bash
+# Dentro de ml/ com o venv ativo
+pip install -r requirements-dev.txt
+pytest
+```
+
+18 testes cobrem: ausência de `score`/`reviews` nas features do RF (guarda contra o vazamento), z-scores
+centrados por categoria, valores conhecidos das 5 distâncias, reprodutibilidade e limites do alvo sintético,
+recusa de modelo salvo com colunas erradas, KNN (exclui itens do carrinho, ordenado por distância) e a API
+(todas as métricas e os erros 400). Os testes treinam um RF pequeno em memória e não tocam em `models/`.
+
+No lado Node (`back/`): `npm test` (testes com `node:test`, sem dependências extras).
+
+## Como ler as métricas (leia antes de citar números)
+
+`python train.py` imprime, além da acurácia do RF, três referências sobre o mesmo split 80/20:
+
+| Referência | Acurácia |
+|---|---|
+| Classe majoritária (não aprende nada) | 0,5557 |
+| Regressão logística nos 3 z-scores | 0,8195 |
+| **Random Forest** | **0,8681** |
+| Teto teórico do alvo ruidoso (`mean(max(p, 1-p))`) | 0,8656 |
+
+O RF fica **no teto**: ele recupera praticamente tudo o que um modelo que conhecesse a regra do alvo
+conseguiria. Isso mostra que o RF aprende o alvo sintético, mas também sugere **vazamento residual**:
+`efficiency_index` (usa `score`) e `popularity_zscore` (usa `reviews`) ainda carregam a informação que gera o alvo.
+Portanto, os ~87% medem a reconstrução de um rótulo sintético, **não** a qualidade real de recomendação.
+
+O comparativo das 5 métricas inclui desvio-padrão e teste de Wilcoxon pareado (por carrinho) da melhor métrica
+contra as demais. Com 100 carrinhos, o cosseno supera Euclidiana (p = 0,026) e Manhattan (p = 0,002), mas **não** é
+estatisticamente distinguível de Chebyshev (p = 0,18) nem de Mahalanobis (p = 0,29); sem correção para
+comparações múltiplas, só a diferença para Manhattan resistiria a uma correção de Bonferroni (limiar 0,0125).
+"Confiança RF" continua sendo circular (mede o gosto do RF pelo alvo sintético).
+
+**Qualidade dos dados (limitação conhecida):** o dataset tem 1.365 produtos sem avaliação (`score = 0`,
+`reviews = 0`) e itens de categorias misturadas ou com preço próximo de 1 (ex.: cabos listados como GPU).
+Os carrinhos de perfil "econômico" do relatório acabam usando essas peças. Filtrar esses itens é uma decisão
+de modelagem ainda em aberto (mudaria o tamanho da base e todos os números acima).
+
 ## Próximos passos
 
-- **Integração com o backend Node**: o `MockRecommendationRepository` em `back/src/infra/repositories/` pode ser substituído por um `MLRecommendationRepository` que chama `POST http://localhost:8000/recommendations/ml` passando o `cartId` mapeado para IDs de produtos.
+- **Integração com o backend do HAITI (Node/Prisma)**: o `MLRecommendationRepository` do PoC (`back/`) já consome este FastAPI; falta ligar ao carrinho real (mapear produtos do catálogo HAITI para os IDs do dataset) e ao módulo `Recommendation` do app iOS.
+- **Filtrar dados ruins**: remover itens sem avaliação, com preço irreal ou categoria trocada, e reavaliar tudo.
 - **Target real**: substituir a regra heurística por dados reais de compra (cliques, conversões, histórico).
-- **Métrica de distância configurável na API**: hoje o endpoint só usa Mahalanobis; poderia aceitar um parâmetro `distanceMetric` reaproveitando `pipeline.recommend_flat`.
+- **Avaliação com dado real**: precision@k / NDCG sobre cliques ou compras, e um alvo que não seja função de `score`/`reviews`.
