@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from .knn_model import compute_covariance_matrix, extract_user_profile, find_candidates
+from .distances import DISTANCE_METRICS
 from .preprocessing import ALLOWED_CATEGORIES, RF_FEATURE_COLS, engineer_features, load_data
 from .random_forest_model import RandomForestModel
 
@@ -20,7 +21,7 @@ def _get_df() -> pd.DataFrame:
 def _get_rf() -> RandomForestModel:
     global _rf_cache
     if _rf_cache is None:
-        _rf_cache = RandomForestModel.load()
+        _rf_cache = RandomForestModel.load(expected_features=RF_FEATURE_COLS)
     return _rf_cache
 
 
@@ -39,9 +40,10 @@ def _recommend_for_category(
     rf: RandomForestModel,
     cov_matrix: np.ndarray,
     top_n: int,
+    metric: str = "mahalanobis",
 ) -> list[dict]:
     """
-    Roda KNN (Mahalanobis) + Random Forest para uma única categoria alvo
+    Roda KNN (métrica configurável; padrão Mahalanobis) + Random Forest para uma única categoria alvo
     e retorna a lista de recomendações ranqueadas (pode ser vazia).
     """
     candidates_df = find_candidates(
@@ -51,6 +53,7 @@ def _recommend_for_category(
         cart_product_ids,
         k=15,
         cov_matrix=cov_matrix,
+        metric=metric,
     )
     if candidates_df.empty:
         return []
@@ -72,6 +75,7 @@ def _recommend_for_category(
             "price": round(float(row["price"]), 2),
             "score": float(row["score"]),
             "reviews": int(row["reviews"]),
+            "image_url": row["image_url"] if isinstance(row.get("image_url"), str) else None,
             "knn_distance": round(float(row["knn_distance"]), 4),
             "recommendation_score": round(float(row["recommendation_score"]), 4),
         })
@@ -81,15 +85,19 @@ def _recommend_for_category(
 def recommend(
     cart_product_ids: list[str],
     top_n: int = 5,
+    metric: str = "mahalanobis",
 ) -> dict:
     """
     Pipeline completo, executado para TODAS as categorias permitidas:
       1. Extrai perfil do usuário (vetor Z-Score médio do carrinho)
       2. Para cada categoria permitida, inclusive as já presentes no carrinho:
-         a. KNN (Mahalanobis) busca os 15 candidatos mais próximos do perfil
+         a. KNN (métrica escolhida; padrão Mahalanobis) busca os 15 candidatos mais próximos do perfil
          b. RandomForest ranqueia os candidatos por probabilidade de recomendação
       3. Retorna top_n produtos por categoria, agrupados por categoria
     """
+    if metric not in DISTANCE_METRICS:
+        raise ValueError(f"Métrica desconhecida: {metric}. Use uma de {DISTANCE_METRICS}.")
+
     df = _get_df()
     rf = _get_rf()
     cov_matrix = _get_cov_matrix()
@@ -104,10 +112,11 @@ def recommend(
     recommendations_by_category = {}
     for category in sorted(ALLOWED_CATEGORIES):
         recommendations_by_category[category] = _recommend_for_category(
-            user_profile, category, df, cart_product_ids, rf, cov_matrix, top_n
+            user_profile, category, df, cart_product_ids, rf, cov_matrix, top_n, metric
         )
 
     return {
+        "distanceMetric": metric,
         "userProfile": _profile_dict(user_profile),
         "recommendationsByCategory": recommendations_by_category,
     }
