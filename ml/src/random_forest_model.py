@@ -10,12 +10,32 @@ from sklearn.model_selection import train_test_split
 MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
 
 
-def make_synthetic_target(df: pd.DataFrame) -> pd.Series:
-    # REGRA DIDÁTICA — não é lógica de negócio real.
-    # Produto "bom" = score alto (≥ 8.0 numa escala 0-10) E número de avaliações
-    # acima da mediana da própria categoria (prova social mínima).
+def make_synthetic_target(df: pd.DataFrame, noise: float = 0.15, random_state: int = 42) -> pd.Series:
+    """
+    REGRA DIDÁTICA — não é lógica de negócio real, e sim um substituto para dado
+    de comportamento (cliques/compras) que este PoC não possui.
+
+    Um produto "bom" tem score alto (≥ 8.0) E número de avaliações acima da
+    mediana da própria categoria. Só que preferência real nunca é 100%
+    determinística — então essa regra vira uma PROBABILIDADE, e o rótulo final
+    é sorteado a partir dela (ruído `noise` empurra a probabilidade para perto
+    de 50%, simulando incerteza do mundo real).
+
+    Isso é proposital: o alvo depende de "score" e "reviews" brutos, mas essas
+    colunas NÃO estão em RF_FEATURE_COLS (ver preprocessing.py) — se estivessem,
+    o modelo apenas reconstruiria esta regra em vez de aprender algo a partir
+    do perfil (z-scores) dos produtos. Com essa separação + o ruído, uma
+    acurácia de ~100% deixa de ser possível mesmo em teoria.
+    """
+    rng = np.random.default_rng(random_state)
     med_reviews_cat = df.groupby("categoria")["reviews"].transform("median")
-    return ((df["score"] >= 8.0) & (df["reviews"] >= med_reviews_cat)).astype(int)
+
+    signal = (
+        (df["score"] >= 8.0).astype(float) * 0.5
+        + (df["reviews"] >= med_reviews_cat).astype(float) * 0.5
+    )
+    proba = np.clip(signal * (1 - noise) + noise / 2, 0.05, 0.95)
+    return pd.Series(rng.binomial(1, proba), index=df.index)
 
 
 class RandomForestModel:

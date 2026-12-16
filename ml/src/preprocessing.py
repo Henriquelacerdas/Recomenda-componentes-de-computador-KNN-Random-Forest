@@ -20,8 +20,13 @@ ALLOWED_CATEGORIES = set(CATEGORY_MAP.values()) | {"Cooler e ventoinhas"}
 # Features usadas pelo KNN (perfil do usuário = média desses 3 z-scores)
 FEATURE_COLS = ["price_zscore", "popularity_zscore", "efficiency_index"]
 
-# Features usadas pelo Random Forest (inclui valores absolutos como sinal de qualidade)
-RF_FEATURE_COLS = ["price_zscore", "popularity_zscore", "efficiency_index", "score", "reviews"]
+# Features usadas pelo Random Forest.
+# IMPORTANTE: não incluir "score" nem "reviews" brutos aqui — o alvo sintético
+# (random_forest_model.make_synthetic_target) é derivado exatamente dessas duas
+# colunas. Se elas também fossem features de entrada, o modelo apenas
+# reconstruiria a regra do alvo em vez de aprender um padrão (vazamento de dado,
+# o que explicava a acurácia de ~99,9% antes desse ajuste).
+RF_FEATURE_COLS = ["price_zscore", "popularity_zscore", "efficiency_index"]
 
 
 def load_data() -> pd.DataFrame:
