@@ -6,15 +6,17 @@ Ao final, compara a qualidade média de cada métrica de distância.
 """
 import numpy as np
 import pandas as pd
+from scipy.stats import wilcoxon
 
 from .cart_builder import build_sample_carts
 from .distances import DISTANCE_METRICS, METRIC_LABELS
+from .preprocessing import CURRENCY_SYMBOL
 from .knn_model import compute_covariance_matrix, extract_user_profile
 from .pipeline import recommend_flat
 from .random_forest_model import RandomForestModel
 
 NAME_COL_WIDTH = 24
-REC_COL_WIDTH = NAME_COL_WIDTH + 10  # nome truncado + " R$xxxxx"
+REC_COL_WIDTH = NAME_COL_WIDTH + 10  # nome truncado + " €xxxxx"
 
 
 def _fmt_item(item: dict | None) -> str:
@@ -23,7 +25,7 @@ def _fmt_item(item: dict | None) -> str:
     name = item["name"]
     if len(name) > NAME_COL_WIDTH:
         name = name[: NAME_COL_WIDTH - 3] + "..."
-    return f"{name} R${item['price']:.0f}"
+    return f"{name} {CURRENCY_SYMBOL}{item['price']:.0f}"
 
 
 def _fmt_float(value) -> str:
@@ -51,7 +53,7 @@ def print_cart_section(
     print("Produtos no carrinho:")
     for pid, row in items:
         name = row["name"][:50]
-        print(f"  [{pid:>5}] {name:<50} {row['categoria']:<28} R${row['price']:>9.2f}  score={row['score']}")
+        print(f"  [{pid:>5}] {name:<50} {row['categoria']:<28} {CURRENCY_SYMBOL}{row['price']:>9.2f}  score={row['score']}")
 
     user_profile = extract_user_profile(cart_ids, df)
     print(
@@ -116,6 +118,8 @@ def print_final_comparison(aggregate: dict) -> None:
     ranked_by_conf = sorted(summary.items(), key=lambda kv: kv[1]["confidence"], reverse=True)
     ranked_by_prod = sorted(summary.items(), key=lambda kv: kv[1]["product_score"], reverse=True)
 
+    _print_significance(aggregate, ranked_by_conf[0][0])
+
     print("\nRanking por Confiança RF média (maior = Random Forest mais seguro das recomendações):")
     for pos, (metric, stats) in enumerate(ranked_by_conf, 1):
         print(f"  {pos}. {METRIC_LABELS[metric]:<13} {stats['confidence']:.4f}")
@@ -127,6 +131,26 @@ def print_final_comparison(aggregate: dict) -> None:
     best_overall = ranked_by_conf[0][0]
     print(f"\n>>> Métrica recomendada para este dataset: {METRIC_LABELS[best_overall]}"
           f" (maior confiança média do classificador nas recomendações)")
+
+
+def _print_significance(aggregate: dict, best: str) -> None:
+    """
+    Teste de Wilcoxon pareado (por carrinho) da melhor métrica contra cada uma das
+    outras, sobre a Confiança RF. Mostra se a diferença entre métricas é maior que
+    o acaso. Lembrete: a Confiança RF é circular (ver README), então isto mede
+    consistência entre métricas, não qualidade real de recomendação.
+    """
+    print(f"\nSignificância (Wilcoxon pareado, Confiança RF, {METRIC_LABELS[best]} vs. demais):")
+    best_conf = np.array(aggregate[best]["confidences"])
+    print(f"  {'Distância':<13}{'Média':>9}{'Desvio':>9}{'Δ vs melhor':>14}{'p-valor':>10}")
+    for metric in DISTANCE_METRICS:
+        conf = np.array(aggregate[metric]["confidences"])
+        delta = float(np.mean(best_conf - conf)) if len(conf) == len(best_conf) else float("nan")
+        if metric == best or len(conf) != len(best_conf) or np.allclose(conf, best_conf):
+            pval = "-"
+        else:
+            pval = f"{wilcoxon(best_conf, conf).pvalue:.4f}"
+        print(f"  {METRIC_LABELS[metric]:<13}{conf.mean():>9.4f}{conf.std(ddof=1):>9.4f}{delta:>14.4f}{pval:>10}")
 
 
 def run_multi_cart_demo(df: pd.DataFrame, rf: RandomForestModel, n_carts: int = 100, top_n: int = 3) -> None:

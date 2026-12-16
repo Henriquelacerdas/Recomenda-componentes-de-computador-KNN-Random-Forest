@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from src.preprocessing import RF_FEATURE_COLS, engineer_features, load_data
 from src.random_forest_model import RandomForestModel, make_synthetic_target
+from src.evaluation import evaluate_baselines, print_baselines
 from src.report import run_multi_cart_demo
 
 
@@ -29,6 +30,7 @@ def main():
     rf = RandomForestModel(n_estimators=100, max_depth=8)
     rf.fit(X, y, feature_columns=RF_FEATURE_COLS)
     rf.save()
+    print_baselines(evaluate_baselines(X, y, df, rf_accuracy=rf.test_accuracy))
     print("  Modelo salvo em models/random_forest.joblib")
 
     # =========================================================================

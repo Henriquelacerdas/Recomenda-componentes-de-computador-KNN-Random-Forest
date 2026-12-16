@@ -15,7 +15,13 @@ CATEGORY_MAP = {
     "Torres":                "Gabinete",
 }
 
-ALLOWED_CATEGORIES = set(CATEGORY_MAP.values()) | {"Cooler e ventoinhas"}
+# "Cooler e ventoinhas" foi removida: nenhuma categoria do CSV mapeia para ela,
+# então ela nunca teria produtos (só gerava listas vazias na API).
+ALLOWED_CATEGORIES = set(CATEGORY_MAP.values())
+
+# Moeda dos preços do dataset. O CSV não declara a moeda; as lojas (PcComponentes
+# e PcBox) são espanholas, então os valores são tratados como euros.
+CURRENCY_SYMBOL = "€"
 
 # Features usadas pelo KNN (perfil do usuário = média desses 3 z-scores)
 FEATURE_COLS = ["price_zscore", "popularity_zscore", "efficiency_index"]

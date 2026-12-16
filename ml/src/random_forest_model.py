@@ -28,14 +28,25 @@ def make_synthetic_target(df: pd.DataFrame, noise: float = 0.15, random_state: i
     acurácia de ~100% deixa de ser possível mesmo em teoria.
     """
     rng = np.random.default_rng(random_state)
+    proba = synthetic_target_proba(df, noise)
+    return pd.Series(rng.binomial(1, proba), index=df.index)
+
+
+def synthetic_target_proba(df: pd.DataFrame, noise: float = 0.15) -> pd.Series:
+    """
+    Probabilidade (por produto) de o rótulo sintético ser 1, antes do sorteio.
+
+    Exposta separadamente para permitir calcular o TETO teórico de acurácia
+    (ver evaluation.py): nenhum modelo, nem um que conheça a regra exata,
+    consegue acertar mais do que mean(max(p, 1 - p)).
+    """
     med_reviews_cat = df.groupby("categoria")["reviews"].transform("median")
 
     signal = (
         (df["score"] >= 8.0).astype(float) * 0.5
         + (df["reviews"] >= med_reviews_cat).astype(float) * 0.5
     )
-    proba = np.clip(signal * (1 - noise) + noise / 2, 0.05, 0.95)
-    return pd.Series(rng.binomial(1, proba), index=df.index)
+    return np.clip(signal * (1 - noise) + noise / 2, 0.05, 0.95)
 
 
 class RandomForestModel:
@@ -47,6 +58,7 @@ class RandomForestModel:
             n_jobs=-1,
         )
         self._feature_columns: list = []
+        self.test_accuracy: float = None
 
     def fit(self, X: np.ndarray, y: pd.Series, feature_columns: list) -> "RandomForestModel":
         self._feature_columns = feature_columns
@@ -55,7 +67,8 @@ class RandomForestModel:
         )
         self.clf.fit(X_train, y_train)
         y_pred = self.clf.predict(X_test)
-        print(f"\nAccuracy: {accuracy_score(y_test, y_pred):.4f}")
+        self.test_accuracy = float(accuracy_score(y_test, y_pred))
+        print(f"\nAccuracy: {self.test_accuracy:.4f}")
         print(classification_report(y_test, y_pred, target_names=["não recomendado", "recomendado"]))
         return self
 
@@ -71,5 +84,20 @@ class RandomForestModel:
         joblib.dump(self, MODELS_DIR / "random_forest.joblib")
 
     @staticmethod
-    def load() -> "RandomForestModel":
-        return joblib.load(MODELS_DIR / "random_forest.joblib")
+    def load(expected_features: list = None) -> "RandomForestModel":
+        """
+        Carrega o modelo salvo. Se `expected_features` for informado e o modelo
+        tiver sido treinado com outras colunas (ex.: versão antiga, com `score`
+        e `reviews` vazando para o RF), falha com uma mensagem clara em vez de
+        servir recomendações de um modelo desatualizado.
+        """
+        path = MODELS_DIR / "random_forest.joblib"
+        if not path.exists():
+            raise FileNotFoundError(f"Modelo não encontrado em {path}. Rode `python train.py` antes.")
+        model = joblib.load(path)
+        if expected_features is not None and list(model.feature_columns) != list(expected_features):
+            raise RuntimeError(
+                f"Modelo salvo foi treinado com {list(model.feature_columns)}, "
+                f"mas o código espera {list(expected_features)}. Rode `python train.py` para retreinar."
+            )
+        return model
