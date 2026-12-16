@@ -83,6 +83,10 @@ class MockRecommendationRepository extends IRecommendationRepository {
     void cartId;
     return MOCK_PRODUCTS;
   }
+
+  async findByProductIds() {
+    return MOCK_PRODUCTS;
+  }
 }
 
 module.exports = MockRecommendationRepository;
